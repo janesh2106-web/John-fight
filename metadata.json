@@ -1,0 +1,6 @@
+{
+  "name": "ஸ்டிக்மேன் போர்",
+  "description": "தானாகச் சண்டையிடும் எதிரி ஸ்டிக்மேனை எதிர்த்துப் போரிட்டு வெல்லும் 2D அதிரடி சண்டை விளையாட்டு.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
