@@ -1,11 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Shield,
   Sparkles,
   Volume2,
@@ -71,10 +74,60 @@ const INITIAL_HUD: HudSnapshot = {
   enemyState: 'idle',
 };
 
+async function enterFullscreenLandscape() {
+  try {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    if (!document.fullscreenElement) {
+      if (docEl.requestFullscreen) {
+        await docEl.requestFullscreen();
+      } else if (docEl.webkitRequestFullscreen) {
+        await docEl.webkitRequestFullscreen();
+      }
+    }
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: 'landscape' | 'portrait') => Promise<void>;
+    };
+    if (orientation && typeof orientation.lock === 'function') {
+      await orientation.lock('landscape');
+    }
+  } catch {
+    // Fullscreen or orientation lock may be restricted by browser/iframe policy
+  }
+}
+
+async function exitFullscreen() {
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+    }
+  } catch {
+    // Ignore errors
+  }
+}
+
 export default function App() {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<StickmanGameEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
+
+  useEffect(() => {
+    const updateViewportState = () => {
+      setIsPortrait(window.innerHeight > window.innerWidth);
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    updateViewportState();
+    window.addEventListener('resize', updateViewportState);
+    document.addEventListener('fullscreenchange', updateViewportState);
+    return () => {
+      window.removeEventListener('resize', updateViewportState);
+      document.removeEventListener('fullscreenchange', updateViewportState);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -87,6 +140,22 @@ export default function App() {
     };
   }, []);
 
+  const handleToggleFullscreen = useCallback(async () => {
+    if (document.fullscreenElement) {
+      await exitFullscreen();
+    } else {
+      await enterFullscreenLandscape();
+    }
+  }, []);
+
+  const handleStartGame = useCallback(async () => {
+    engineRef.current?.startNewGame();
+    // On small/portrait touch screens, gently attempt fullscreen landscape when user presses Play
+    if (window.innerWidth < 1024) {
+      await enterFullscreenLandscape();
+    }
+  }, []);
+
   const playerPct = Math.max(0, Math.min(100, (hud.playerHp / hud.playerMaxHp) * 100));
   const playerDelayPct = Math.max(0, Math.min(100, (hud.playerDisplayHp / hud.playerMaxHp) * 100));
   const enemyPct = Math.max(0, Math.min(100, (hud.enemyHp / hud.enemyMaxHp) * 100));
@@ -96,17 +165,20 @@ export default function App() {
   const isFightHudVisible = hud.phase !== 'TITLE';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#24211D] select-none">
-      {/* Full-Viewport Portrait Game Canvas */}
+    <div
+      ref={containerRef}
+      className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#24211D] select-none"
+    >
+      {/* True Full-Screen Edge-to-Edge Game Canvas */}
       <canvas ref={canvasRef} className="block h-full w-full" />
 
       {/* Top Combat HUD */}
       {isFightHudVisible && (
-        <header className="pointer-events-none fixed inset-x-0 top-0 z-20 px-3 pt-3 sm:px-6 sm:pt-4">
-          <div className="mx-auto flex max-w-5xl items-start justify-between gap-2 sm:gap-5">
+        <header className="pointer-events-none fixed inset-x-0 top-0 z-20 px-4 pt-2.5 sm:px-7 sm:pt-3.5">
+          <div className="mx-auto flex w-full max-w-6xl items-start justify-between gap-3 sm:gap-5">
             {/* Player Bar */}
             <div className="min-w-0 flex-1">
-              <div className="mb-1 flex items-baseline justify-between gap-1 text-[#1E1A16]">
+              <div className="mb-1 flex items-baseline justify-between gap-2 text-[#1E1A16]">
                 <span className="text-xs font-extrabold tracking-wide uppercase sm:text-sm whitespace-nowrap">
                   You
                 </span>
@@ -124,7 +196,7 @@ export default function App() {
                   style={{ width: `${playerPct}%` }}
                 />
               </div>
-              <div className="mt-1 flex items-center justify-between gap-1.5">
+              <div className="mt-1 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1" aria-label={`Player round wins: ${hud.playerRoundWins} of ${hud.roundsToWin}`}>
                   {Array.from({ length: hud.roundsToWin }).map((_, i) => (
                     <span
@@ -148,25 +220,26 @@ export default function App() {
             </div>
 
             {/* Center Timer / Round Score */}
-            <div className="flex shrink-0 flex-col items-center px-0.5 sm:px-2">
-              <div className="flex h-10 min-w-[46px] items-center justify-center rounded-sm border border-[#24211D]/85 bg-[#1B1815] px-2 text-[#F4F1EA] shadow-md sm:h-12 sm:min-w-[60px]">
+            <div className="flex shrink-0 flex-col items-center px-1 sm:px-2">
+              <div className="flex h-10 min-w-[48px] items-center justify-center rounded-sm border border-[#24211D]/85 bg-[#1B1815] px-2 text-[#F4F1EA] shadow-md sm:h-12 sm:min-w-[62px]">
                 <span className="font-mono-num text-xl font-bold leading-none sm:text-3xl">
                   {String(hud.timer).padStart(2, '0')}
                 </span>
               </div>
-              <div className="mt-1 flex items-center gap-1 font-mono-num text-[11px] font-extrabold text-[#1B1815] whitespace-nowrap">
+              <div className="mt-0.5 flex items-center gap-1 font-mono-num text-[11px] font-extrabold text-[#1B1815] whitespace-nowrap">
                 <span className="text-[#DC2626]">{hud.playerRoundWins}</span>
                 <span>-</span>
                 <span className="text-[#B45309]">{hud.enemyRoundWins}</span>
-              </div>
-              <div className="text-[10px] font-semibold text-[#2B2621] whitespace-nowrap">
-                {hud.round <= hud.maxRounds ? `R${hud.round}/${hud.maxRounds}` : 'OT'}
+                <span aria-hidden="true" className="mx-0.5 text-[#57534E]">·</span>
+                <span className="text-[#2B2621]">
+                  {hud.round <= hud.maxRounds ? `R${hud.round}/${hud.maxRounds}` : 'OT'}
+                </span>
               </div>
             </div>
 
             {/* Opponent Bar */}
             <div className="min-w-0 flex-1">
-              <div className="mb-1 flex items-baseline justify-between gap-1 text-[#1E1A16]">
+              <div className="mb-1 flex items-baseline justify-between gap-2 text-[#1E1A16]">
                 <span className="font-mono-num text-[11px] font-bold sm:text-xs whitespace-nowrap">
                   {hud.enemyHp}/{hud.enemyMaxHp}
                 </span>
@@ -184,7 +257,7 @@ export default function App() {
                   style={{ width: `${enemyPct}%` }}
                 />
               </div>
-              <div className="mt-1 flex items-center justify-between gap-1.5">
+              <div className="mt-1 flex items-center justify-between gap-2">
                 <span className="font-mono-num text-[10px] font-bold text-[#44403C] whitespace-nowrap">
                   {DIFF_LABELS[hud.difficulty]}
                 </span>
@@ -206,33 +279,55 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Utility Buttons (Audio & Pause) */}
-          <div className="pointer-events-auto mx-auto mt-2 flex max-w-5xl items-center justify-end gap-1.5">
-            <button
-              type="button"
-              aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-              onClick={() => engineRef.current?.toggleMute()}
-              className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#24211D]/35 bg-[#F4F1EA]/90 text-[#1B1815] shadow-sm transition-colors hover:bg-white"
-            >
-              {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
-              onClick={() => engineRef.current?.setPaused(hud.phase !== 'PAUSED')}
-              className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#24211D]/35 bg-[#F4F1EA]/90 text-[#1B1815] shadow-sm transition-colors hover:bg-white"
-            >
-              {hud.phase === 'PAUSED' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-            </button>
+            {/* Utility Controls (Fullscreen, Audio, Pause) */}
+            <div className="pointer-events-auto flex shrink-0 gap-1.5">
+              <button
+                type="button"
+                aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen landscape'}
+                onClick={handleToggleFullscreen}
+                className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#24211D]/40 bg-[#F4F1EA]/92 text-[#1B1815] transition-colors hover:bg-white sm:h-9 sm:w-9"
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
+                onClick={() => engineRef.current?.toggleMute()}
+                className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#24211D]/40 bg-[#F4F1EA]/92 text-[#1B1815] transition-colors hover:bg-white sm:h-9 sm:w-9"
+              >
+                {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
+                onClick={() => engineRef.current?.setPaused(hud.phase !== 'PAUSED')}
+                className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#24211D]/40 bg-[#F4F1EA]/92 text-[#1B1815] transition-colors hover:bg-white sm:h-9 sm:w-9"
+              >
+                {hud.phase === 'PAUSED' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
         </header>
       )}
 
+      {/* Subtle Portrait Hint with one-tap Fullscreen Landscape button */}
+      {isPortrait && hud.phase === 'PLAYING' && (
+        <div className="fixed left-1/2 top-24 z-20 -translate-x-1/2">
+          <button
+            type="button"
+            onClick={enterFullscreenLandscape}
+            className="flex items-center gap-2 rounded-sm border border-[#FDE68A]/50 bg-[#1B1815]/90 px-3 py-1.5 text-xs font-semibold text-[#F4F1EA] shadow-lg whitespace-nowrap"
+          >
+            <RotateCw className="h-3.5 w-3.5 text-[#F59E0B]" />
+            <span>Switch to Landscape Fullscreen</span>
+          </button>
+        </div>
+      )}
+
       {/* Center Kinetic Banner (Round Start / Fight / K.O.) */}
       {hud.bannerText && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center pb-20">
+        <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center pb-14">
           <h2
             className={`font-display text-5xl font-extrabold tracking-tight drop-shadow-[0_4px_14px_rgba(0,0,0,0.55)] sm:text-7xl ${
               hud.phase === 'KO_SLOWMO' ? 'text-[#DC2626]' : 'text-[#1A1715]'
@@ -246,8 +341,8 @@ export default function App() {
 
       {/* Bottom Tactile Gamepad Buttons */}
       {hud.phase === 'PLAYING' && (
-        <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-5 sm:px-6 sm:pb-6">
-          <div className="mx-auto flex max-w-5xl items-end justify-between gap-4">
+        <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-4 sm:px-7 sm:pb-5">
+          <div className="mx-auto flex max-w-6xl items-end justify-between gap-4">
             {/* Left cluster: Directional & Guard Buttons */}
             <div className="flex flex-col items-center gap-2">
               <div className="flex items-center gap-2">
@@ -315,24 +410,33 @@ export default function App() {
 
       {/* Title Screen Overlay */}
       {hud.phase === 'TITLE' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/28 p-5 backdrop-blur-[1px]">
-          <div className="w-full max-w-sm rounded-md border border-[#24211D]/70 bg-[#F4F1EA]/95 p-6 text-[#1B1815] shadow-2xl sm:max-w-md sm:p-8">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/28 p-4 backdrop-blur-[1px]">
+          <button
+            type="button"
+            aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen landscape'}
+            onClick={handleToggleFullscreen}
+            className="fixed right-4 top-4 flex h-10 w-10 items-center justify-center rounded-sm border border-[#24211D]/45 bg-[#F4F1EA]/92 text-[#1B1815] shadow-md hover:bg-white"
+          >
+            {isFullscreen ? <Minimize2 className="h-4.5 w-4.5" /> : <Maximize2 className="h-4.5 w-4.5" />}
+          </button>
+
+          <div className="w-full max-w-md rounded-md border border-[#24211D]/70 bg-[#F4F1EA]/95 p-5 text-[#1B1815] shadow-2xl sm:p-7">
             <div className="flex items-center justify-between text-xs font-medium text-[#57534E]">
               <span>6 Rounds · First to 4 Wins</span>
               <span aria-hidden="true">·</span>
               <span>Streak: {hud.bestStreak}</span>
             </div>
 
-            <h1 className="mt-2 font-display text-4xl font-extrabold leading-none tracking-tight text-[#171513] sm:text-5xl">
+            <h1 className="mt-1.5 font-display text-4xl font-extrabold leading-none tracking-tight text-[#171513] sm:text-5xl">
               Stickman Combat
             </h1>
-            <p className="mt-2.5 text-sm leading-relaxed text-[#44403C]">
-              Face an autonomous AI fighter in the courtyard. Land combos, block incoming strikes, and win 4 rounds to claim victory.
+            <p className="mt-2 text-xs leading-relaxed text-[#44403C] sm:text-sm">
+              Face an autonomous AI fighter in full-screen landscape combat. Land combos, block strikes, and win 4 rounds to claim victory.
             </p>
 
             {/* Difficulty selector */}
-            <div className="mt-5">
-              <div className="mb-2 text-xs font-semibold text-[#57534E]">Difficulty</div>
+            <div className="mt-4">
+              <div className="mb-1.5 text-xs font-semibold text-[#57534E]">Difficulty</div>
               <div className="grid grid-cols-3 gap-1.5 rounded-sm bg-[#E6E0D4] p-1">
                 {(['easy', 'normal', 'hard'] as Difficulty[]).map((d) => {
                   const active = hud.difficulty === d;
@@ -341,7 +445,7 @@ export default function App() {
                       key={d}
                       type="button"
                       onClick={() => engineRef.current?.setDifficulty(d)}
-                      className={`whitespace-nowrap rounded-sm px-3 py-2 text-sm font-bold transition-colors ${
+                      className={`whitespace-nowrap rounded-sm px-3 py-1.5 text-xs font-bold transition-colors sm:text-sm ${
                         active
                           ? 'bg-[#1B1815] text-[#F4F1EA] shadow-sm'
                           : 'text-[#44403C] hover:text-[#171513]'
@@ -355,7 +459,7 @@ export default function App() {
             </div>
 
             {/* Controls summary */}
-            <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-1.5 border-y border-[#24211D]/15 py-3 text-xs text-[#44403C]">
+            <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 border-y border-[#24211D]/15 py-2.5 text-xs text-[#44403C]">
               <div className="flex items-center justify-between">
                 <span>Move</span>
                 <kbd className="font-mono-num rounded bg-[#E6E0D4] px-1.5 py-0.5 font-semibold text-[#1B1815]">A / D</kbd>
@@ -374,24 +478,36 @@ export default function App() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => engineRef.current?.startNewGame()}
-              className="mt-6 flex w-full items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-6 py-3.5 text-base font-bold text-white shadow-md transition-colors hover:bg-[#B91C1C] active:scale-[0.99]"
-            >
-              <Play className="h-5 w-5 fill-current" />
-              Play
-            </button>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={handleStartGame}
+                className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-3 text-sm font-bold text-white shadow-md transition-colors hover:bg-[#B91C1C] active:scale-[0.99] sm:text-base"
+              >
+                <Play className="h-4 w-4 fill-current sm:h-5 sm:w-5" />
+                Play Fullscreen
+              </button>
+              {isPortrait && (
+                <button
+                  type="button"
+                  aria-label="Rotate to landscape fullscreen"
+                  onClick={enterFullscreenLandscape}
+                  className="flex items-center justify-center rounded-sm border border-[#24211D]/25 bg-white px-3.5 text-[#1B1815] hover:bg-[#E6E0D4]"
+                >
+                  <RotateCw className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
       {/* Pause Overlay */}
       {hud.phase === 'PAUSED' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/55 p-6 backdrop-blur-[2px]">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/55 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-xs rounded-md border border-[#24211D]/70 bg-[#F4F1EA] p-6 text-center text-[#1B1815] shadow-2xl">
             <h2 className="font-display text-3xl font-extrabold tracking-tight">Paused</h2>
-            <div className="mt-5 flex flex-col gap-2.5">
+            <div className="mt-4 flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => engineRef.current?.setPaused(false)}
@@ -411,7 +527,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => engineRef.current?.returnToTitle()}
-                className="px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#1B1815]"
+                className="px-4 py-1.5 text-xs font-semibold text-[#57534E] hover:text-[#1B1815]"
               >
                 Main Menu
               </button>
@@ -422,8 +538,8 @@ export default function App() {
 
       {/* Individual Round Summary Overlay */}
       {hud.phase === 'ROUND_END' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/55 p-5 backdrop-blur-[2px]">
-          <div className="w-full max-w-sm rounded-md border border-[#24211D]/80 bg-[#F4F1EA] p-6 text-[#1B1815] shadow-2xl sm:max-w-md sm:p-7">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/55 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-md border border-[#24211D]/80 bg-[#F4F1EA] p-5 text-[#1B1815] shadow-2xl sm:p-6">
             <div className="flex items-center justify-between text-xs font-semibold text-[#57534E]">
               <span>Round {hud.round} of {hud.maxRounds}</span>
               <span aria-hidden="true">·</span>
@@ -431,14 +547,14 @@ export default function App() {
             </div>
 
             <h2
-              className={`mt-1.5 font-display text-4xl font-extrabold tracking-tight ${
+              className={`mt-1 font-display text-4xl font-extrabold tracking-tight ${
                 hud.stats.lastRoundWinner === 'player' ? 'text-[#DC2626]' : 'text-[#B45309]'
               }`}
             >
               {hud.stats.lastRoundWinner === 'player' ? 'Round Won!' : `${hud.enemyName} Wins Round`}
             </h2>
 
-            <div className="mt-4 flex items-center justify-center gap-6 rounded-sm border border-[#24211D]/15 bg-[#EAE4D9] py-3">
+            <div className="mt-3 flex items-center justify-center gap-6 rounded-sm border border-[#24211D]/15 bg-[#EAE4D9] py-2.5">
               <div className="text-center">
                 <div className="text-[11px] font-bold uppercase text-[#57534E]">You</div>
                 <div className="font-mono-num text-3xl font-extrabold text-[#DC2626]">{hud.playerRoundWins}</div>
@@ -450,7 +566,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 border-b border-[#24211D]/15 pb-3.5 text-center">
+            <div className="mt-3 grid grid-cols-3 gap-2 border-b border-[#24211D]/15 pb-3 text-center">
               <div>
                 <div className="text-[11px] text-[#57534E]">Damage</div>
                 <div className="font-mono-num text-lg font-bold">{hud.stats.damageDealt}</div>
@@ -468,7 +584,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => engineRef.current?.nextRound()}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
             >
               <Play className="h-4 w-4 fill-current" />
               Next Round ({Math.min(hud.round + 1, hud.maxRounds)}/{hud.maxRounds})
@@ -479,8 +595,8 @@ export default function App() {
 
       {/* Match Victory / Defeat / Draw Overlay */}
       {(hud.phase === 'VICTORY' || hud.phase === 'DEFEAT' || hud.phase === 'DRAW') && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/62 p-5 backdrop-blur-[2px]">
-          <div className="w-full max-w-sm rounded-md border border-[#24211D]/80 bg-[#F4F1EA] p-6 text-[#1B1815] shadow-2xl sm:max-w-md sm:p-7">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#181512]/62 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-md border border-[#24211D]/80 bg-[#F4F1EA] p-5 text-[#1B1815] shadow-2xl sm:p-6">
             <div className="flex items-center justify-between text-xs font-semibold text-[#57534E]">
               <span>Final Score · {hud.round} Rounds</span>
               <span aria-hidden="true">·</span>
@@ -488,7 +604,7 @@ export default function App() {
             </div>
 
             <h2
-              className={`mt-1.5 font-display text-4xl font-extrabold tracking-tight sm:text-5xl ${
+              className={`mt-1 font-display text-4xl font-extrabold tracking-tight sm:text-5xl ${
                 hud.phase === 'VICTORY' ? 'text-[#DC2626]' : hud.phase === 'DRAW' ? 'text-[#B45309]' : 'text-[#1B1815]'
               }`}
             >
@@ -499,7 +615,7 @@ export default function App() {
                 : 'Defeat! Match Lost'}
             </h2>
 
-            <div className="mt-4 flex items-center justify-center gap-6 rounded-sm border border-[#24211D]/15 bg-[#EAE4D9] py-3">
+            <div className="mt-3 flex items-center justify-center gap-6 rounded-sm border border-[#24211D]/15 bg-[#EAE4D9] py-2.5">
               <div className="text-center">
                 <div className="text-[11px] font-bold uppercase text-[#57534E]">You</div>
                 <div className="font-mono-num text-3xl font-extrabold text-[#DC2626]">{hud.playerRoundWins}</div>
@@ -511,31 +627,31 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 border-y border-[#24211D]/15 py-3.5">
+            <div className="mt-3 grid grid-cols-4 gap-2 border-y border-[#24211D]/15 py-3 text-center">
               <div>
-                <div className="text-xs text-[#57534E]">Total Damage</div>
-                <div className="font-mono-num text-xl font-bold">{hud.stats.matchDamageDealt}</div>
+                <div className="text-[11px] text-[#57534E]">Damage</div>
+                <div className="font-mono-num text-lg font-bold">{hud.stats.matchDamageDealt}</div>
               </div>
               <div>
-                <div className="text-xs text-[#57534E]">Best Combo</div>
-                <div className="font-mono-num text-xl font-bold">{hud.stats.matchMaxCombo}x</div>
+                <div className="text-[11px] text-[#57534E]">Combo</div>
+                <div className="font-mono-num text-lg font-bold">{hud.stats.matchMaxCombo}x</div>
               </div>
               <div>
-                <div className="text-xs text-[#57534E]">Total Time</div>
-                <div className="font-mono-num text-xl font-bold">{hud.stats.matchTotalTime.toFixed(1)}s</div>
+                <div className="text-[11px] text-[#57534E]">Time</div>
+                <div className="font-mono-num text-lg font-bold">{hud.stats.matchTotalTime.toFixed(1)}s</div>
               </div>
               <div>
-                <div className="text-xs text-[#57534E]">Best Streak</div>
-                <div className="font-mono-num text-xl font-bold">{hud.bestStreak}</div>
+                <div className="text-[11px] text-[#57534E]">Streak</div>
+                <div className="font-mono-num text-lg font-bold">{hud.bestStreak}</div>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               {hud.phase === 'VICTORY' ? (
                 <button
                   type="button"
                   onClick={() => engineRef.current?.nextOpponent()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   Next Opponent
@@ -544,7 +660,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.startTiebreaker()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#B45309] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#92400E]"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#B45309] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#92400E]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   Sudden Death
@@ -553,7 +669,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.restartMatch()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-sm bg-[#DC2626] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#B91C1C]"
                 >
                   <RotateCcw className="h-4 w-4" />
                   Play Again
@@ -562,7 +678,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => engineRef.current?.returnToTitle()}
-                className="rounded-sm border border-[#24211D]/25 bg-white px-5 py-3 text-sm font-bold text-[#1B1815] hover:bg-[#E6E0D4]"
+                className="rounded-sm border border-[#24211D]/25 bg-white px-5 py-2.5 text-sm font-bold text-[#1B1815] hover:bg-[#E6E0D4]"
               >
                 Menu
               </button>
@@ -609,10 +725,10 @@ function ArcadeButton({
       : 'bg-[#1B1815]/82 border-[#F4F1EA]/25 text-[#F4F1EA]';
 
   const dimensions = wide
-    ? 'h-11 w-full rounded-full px-5'
+    ? 'h-10 w-full rounded-full px-4 sm:h-11 sm:px-5'
     : size === 'lg'
-    ? 'h-14 w-14 rounded-full sm:h-15 sm:w-15'
-    : 'h-12 w-12 rounded-full sm:h-13 sm:w-13';
+    ? 'h-13 w-13 rounded-full sm:h-15 sm:w-15'
+    : 'h-11 w-11 rounded-full sm:h-13 sm:w-13';
 
   return (
     <button

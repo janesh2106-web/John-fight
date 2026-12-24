@@ -1228,13 +1228,13 @@ export class StickmanGameEngine {
     const dist = Math.abs(this.player.x - this.enemy.x);
     const baseScale = computeViewScale(this.logicalW, this.logicalH);
     const visibleWorldW = this.logicalW / Math.max(0.1, baseScale);
-    const neededZoom = Math.min(1.08, (visibleWorldW * 0.78) / Math.max(300, dist + 170));
+    const fitZoom = Math.min(1.08, (visibleWorldW * 0.84) / Math.max(360, dist + 200));
     const targetZoom = koFocus
-      ? Math.max(0.95, Math.min(1.16, neededZoom * 1.12))
-      : Math.max(0.58, Math.min(1.08, Math.min(neededZoom, 1.11 - dist / 1450)));
+      ? Math.max(0.98, Math.min(1.16, fitZoom * 1.12))
+      : Math.max(0.82, Math.min(1.08, Math.min(fitZoom, 1.11 - dist / 1500)));
 
-    this.cameraX += (midX - this.cameraX) * Math.min(1, rawDt * 6.5);
-    this.cameraZoom += (targetZoom - this.cameraZoom) * Math.min(1, rawDt * 5.0);
+    this.cameraX += (midX - this.cameraX) * Math.min(1, rawDt * 6.2);
+    this.cameraZoom += (targetZoom - this.cameraZoom) * Math.min(1, rawDt * 4.5);
   }
 
   private render() {

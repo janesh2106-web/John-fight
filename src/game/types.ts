@@ -230,6 +230,6 @@ export const MATCH_RULES = {
 export function computeViewScale(width: number, height: number): number {
   const scaleX = width / WORLD.WIDTH;
   const scaleY = height / 675;
-  return Math.min(scaleY, Math.max(scaleX * 1.2, scaleY * 0.54));
+  return Math.min(scaleX * 1.08, scaleY * 1.05);
 }
 
